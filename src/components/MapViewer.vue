@@ -92,7 +92,7 @@ import { createMarker, copyToClipboard } from 'shared/Utils';
 import { CONSTANTS, CUSTOM_EVENTS, VIEWERS, MESSAGE_TYPES, WEB_CONSTANTS, SPINNER_CONSTANTS } from 'shared/Constants';
 import UploadFiles from 'shared/UploadFilesDirective';
 import { Cookies } from 'quasar';
-import { transform, transformExtent } from 'ol/proj';
+import { get as getProjection, getPointResolution, transform, transformExtent } from 'ol/proj';
 import MapDrawer from 'components/MapDrawer';
 import ObservationContextMenu from 'components/ObservationContextMenu';
 import Map from 'ol/Map';
@@ -207,6 +207,7 @@ export default {
     ]),
     ...mapGetters('view', [
       'contextGeometry',
+      'displayProjection',
       'observationInfo',
       'exploreMode',
       'mapSelection',
@@ -269,17 +270,18 @@ export default {
         return;
       }
       let message = null;
+      const viewProjection = this.view.getProjection();
       // try to "clean" center
-      const center = transform(this.view.getCenter(), MAP_CONSTANTS.PROJ_EPSG_3857, MAP_CONSTANTS.PROJ_EPSG_4326);
+      const center = transform(this.view.getCenter(), viewProjection, MAP_CONSTANTS.PROJ_EPSG_4326);
       if (Math.abs(center[0]) > 180) {
         center[0] %= 180;
         this.view.animate({
-          center: transform(center, MAP_CONSTANTS.PROJ_EPSG_4326, MAP_CONSTANTS.PROJ_EPSG_3857),
+          center: transform(center, MAP_CONSTANTS.PROJ_EPSG_4326, viewProjection),
           duration: 500,
         });
       }
       try {
-        const transformedExtent = transformExtent(this.map.getView().calculateExtent(this.map.getSize()), 'EPSG:3857', 'EPSG:4326');
+        const transformedExtent = transformExtent(this.map.getView().calculateExtent(this.map.getSize()), viewProjection, 'EPSG:4326');
         if (transformedExtent[0] < -180 // bottom left longitude
           || transformedExtent[1] < -90 // bottom left latitude
           || transformedExtent[2] > 180 // bottom right longitude
@@ -301,7 +303,8 @@ export default {
       }
       if (message && message.body) {
         this.sendStompMessage(message.body);
-        if (this.saveLocation) {
+        // the saved location is always in EPSG:3857
+        if (this.saveLocation && viewProjection.getCode() === 'EPSG:3857') {
           Cookies.set(WEB_CONSTANTS.COOKIE_MAPDEFAULT, { center: this.view.getCenter(), zoom: this.view.getZoom() }, {
             expires: 30,
             path: '/',
@@ -471,7 +474,32 @@ export default {
         // console.warn(pcExtent.containsExtent(mapExtent));
       }
     },
+    /**
+     * Change the view of the map if the display projection is changed, looking at the same place
+     * @returns {boolean} true if view is changed
+     */
+    updateViewProjection() {
+      const oldProjection = this.view.getProjection();
+      const newProjection = getProjection(this.displayProjection);
+      if (oldProjection.getCode() === newProjection.getCode()) {
+        return false;
+      }
+      const oldCenter = this.view.getCenter();
+      const center = transform(oldCenter, oldProjection, newProjection);
+      const metersPerPixel = getPointResolution(oldProjection, this.view.getResolution(), oldCenter, 'm');
+      this.view = new View({
+        projection: newProjection,
+        center,
+        resolution: metersPerPixel / getPointResolution(newProjection, 1, center, 'm'),
+        // same zoom levels of EPSG:3857, by default they depend on the extent of the projection
+        maxResolution: 156543.03392804097 / newProjection.getMetersPerUnit(),
+      });
+      this.map.setView(this.view);
+      this.proj = newProjection;
+      return true;
+    },
     drawContext(newContext, oldContext = null) {
+      this.updateViewProjection();
       if (oldContext !== null) {
         // if context is changed, everything disappear
         this.layers.clear();
@@ -806,9 +834,14 @@ export default {
   },
   watch: {
     contextGeometry(newContextGeometry, oldContextGeometry) {
+      const oldProjection = this.view.getProjection();
       this.drawContext(newContextGeometry, oldContextGeometry);
       if (newContextGeometry === null && !this.movedWithContext) {
-        this.needFitMapListener({ geometry: oldContextGeometry, withPadding: false });
+        // the map can be back to EPSG:3857
+        const geometry = oldContextGeometry instanceof Array
+          ? transform(oldContextGeometry, oldProjection, this.proj)
+          : oldContextGeometry.clone().transform(oldProjection, this.proj);
+        this.needFitMapListener({ geometry, withPadding: false });
       }
       this.movedWithContext = false;
     },
@@ -876,13 +909,13 @@ export default {
       }
     },
     center() {
-      this.view.setCenter(this.center);
+      this.view.setCenter(transform(this.center, MAP_CONSTANTS.PROJ_EPSG_3857, this.view.getProjection()));
     },
     mapSelection(newValue) {
       if (typeof newValue !== 'undefined' && newValue !== null && newValue.pixelSelected !== null) {
         this.mapSelectionMarker.setPosition(newValue.pixelSelected);
         if (this.topLayer !== null) {
-          const coordinates = transform(newValue.pixelSelected, 'EPSG:3857', 'EPSG:4326');
+          const coordinates = transform(newValue.pixelSelected, this.displayProjection, 'EPSG:4326');
           this.popupContent = `<h3>${this.topLayer.desc}</h3>
           <div class="mv-popup-separator"></div>
           <p class="mv-popup-value">${newValue.value}</p>

@@ -91,6 +91,12 @@ export default {
   contextGeometry: null,
 
   /**
+   * Code of the projection used in the maps: the one of the context if it is projected or EPSG:3857.
+   * contextGeometry and mapSelection.pixelSelected are in this projection
+   */
+  displayProjection: 'EPSG:3857',
+
+  /**
    * State of elephant
    * option:
    * color: one of named colors
