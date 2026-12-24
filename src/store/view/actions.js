@@ -4,7 +4,7 @@ import { eventBus } from 'plugins/initApp';
 import { VIEWERS, VIEWER_COMPONENTS, LEFTMENU_CONSTANTS, CONSTANTS, OBSERVATION_CONSTANTS,
   SPINNER_CONSTANTS, CUSTOM_EVENTS, VIEW_SETTING, WEB_CONSTANTS, DOCUMENTATION_TYPES_VIEWS, DOCUMENTATION_VIEWS } from 'shared/Constants';
 import { URLS } from 'shared/MessagesConstants';
-import { getAxiosContent, getContextGeometry, getDisplayProjection, findNodeById } from 'shared/Helpers';
+import { getAxiosContent, getContextGeometry, findNodeById } from 'shared/Helpers';
 import { transform } from 'ol/proj';
 
 export default {
@@ -55,9 +55,8 @@ export default {
 
   setContextLayer: ({ state, commit, dispatch }, contextData) => {
     // If context layer change, mutation reset everything
-    getDisplayProjection(contextData).then(async (projection) => {
-      const contextGeometry = await getContextGeometry(contextData, projection);
-      commit('SET_CONTEXT_LAYER', { contextGeometry, displayProjection: projection.getCode() });
+    getContextGeometry(contextData).then((layer) => {
+      commit('SET_CONTEXT_LAYER', layer);
       commit('RESET_SEARCH'); // stop any search, if new context, previous search has no sense
       // context need a viewer (if no observation, I need to see the context)
       dispatch('assignViewer', { observation: contextData, main: true });
@@ -68,7 +67,7 @@ export default {
   },
 
   resetContext: ({ commit }) => {
-    commit('SET_CONTEXT_LAYER', { contextGeometry: null });
+    commit('SET_CONTEXT_LAYER', null);
     commit('RESET_SEARCH');
     commit('SET_OBSERVATION_INFO', null);
     const viewer = VIEWERS.DATA_VIEWER;
@@ -304,7 +303,7 @@ export default {
         observationId = state.observationInfo.id;
       }
       const url = `${process.env.WS_BASE_URL}${URLS.REST_SESSION_VIEW}data/${observationId}`;
-      const coordinates = transform(pixelSelected, state.displayProjection, 'EPSG:4326');
+      const coordinates = transform(pixelSelected, 'EPSG:3857', 'EPSG:4326');
       const time = timestamp !== -1 ? `T1(1){time=${timestamp.toFixed(0)}}` : '';
       getAxiosContent(`pv_${observationId}`, url, {
         params: {

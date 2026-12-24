@@ -347,7 +347,7 @@ export default {
       } else {
         const observation = this.observations.find(o => o.id === node.id);
         if (observation && observation !== null) {
-          const geometry = await getContextGeometry(observation, this.$store.getters['view/displayProjection']);
+          const geometry = await getContextGeometry(observation);
           this.fitMap(node, meta, geometry);
         }
       }

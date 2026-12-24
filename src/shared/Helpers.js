@@ -10,7 +10,7 @@ import WKT from 'ol/format/WKT';
 import Feature from 'ol/Feature';
 import ImageLayer from 'ol/layer/Image';
 import Static from 'ol/source/ImageStatic';
-import { boundingExtent } from 'ol/extent';
+import { applyTransform } from 'ol/extent';
 import { get as getProjection, getTransform } from 'ol/proj';
 import { register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
@@ -171,33 +171,6 @@ export const getNodeFromObservation = (observation) => {
 };
 
 /**
- * Calculate the extent of a projection from its geographic area of use.
- * The edges are sampled because they are usually curved once projected, so the corners are not enough.
- * The result is enlarged to have the background map also around contexts close to the limits.
- * @param bbox area of use as returned by epsg.io
- * @param fromLonLat transform function from EPSG:4326
- * @returns {Array} the extent in projected coordinates
- */
-const getProjectedExtent = (bbox, fromLonLat) => {
-  const STEPS = 20;
-  const { south_latitude: south, west_longitude: west, north_latitude: north } = bbox;
-  // the area of use can cross the antimeridian
-  const east = bbox.east_longitude < west ? bbox.east_longitude + 360 : bbox.east_longitude;
-  const coordinates = [];
-  for (let i = 0; i <= STEPS; i++) {
-    const lon = west + (((east - west) * i) / STEPS);
-    const lat = south + (((north - south) * i) / STEPS);
-    coordinates.push([lon, south], [lon, north], [west, lat], [east, lat]);
-  }
-  const projected = coordinates
-    .map(([lon, lat]) => fromLonLat([lon > 180 ? lon - 360 : lon, lat]))
-    .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
-  const [minX, minY, maxX, maxY] = boundingExtent(projected);
-  const margin = Math.min(maxX - minX, maxY - minY) / 2;
-  return [minX - margin, minY - margin, maxX + margin, maxY + margin];
-};
-
-/**
  * If we need a new projection, a call to epsg.io is maded to retrieve
  * projection definition and register it.
  * For now, it live until browser close
@@ -238,7 +211,15 @@ export const findProjection = spatialProjection => new Promise((resolve, reject)
 
             const fromLonLat = getTransform(MAP_CONSTANTS.PROJ_EPSG_4326, dataProjection);
 
-            dataProjection.setExtent(getProjectedExtent(bbox, fromLonLat));
+            // very approximate calculation of projection extent
+            const extent = applyTransform([
+              bbox.west_longitude,
+              bbox.south_latitude,
+              bbox.east_longitude,
+              bbox.north_latitude,
+            ], fromLonLat);
+
+            dataProjection.setExtent(extent);
 
             console.info(`New projection registered: ${newProjCode}`);
             resolve(dataProjection);
@@ -258,32 +239,11 @@ export const findProjection = spatialProjection => new Promise((resolve, reject)
 
 
 /**
- * Return the projection to use in the map when a context is shown: the one of the context if it is
- * projected, so rasters are drawn as they are. EPSG:3857 is used without context, for punctual
- * contexts and for geographic coordinates, that are distorted if used directly.
- * @param contextObservation the context, can be null
- * @returns {Promise<module:ol/proj/Projection>}
- */
-export async function getDisplayProjection(contextObservation) {
-  if (!contextObservation || !contextObservation.spatialProjection
-    || !contextObservation.encodedShape || contextObservation.encodedShape.indexOf('POINT') !== -1) {
-    return MAP_CONSTANTS.PROJ_EPSG_3857;
-  }
-  const projection = await findProjection(contextObservation.spatialProjection);
-  const definition = proj4.defs(projection.getCode());
-  if (projection.getUnits() === 'degrees' || (definition && definition.projName === 'longlat')) {
-    return MAP_CONSTANTS.PROJ_EPSG_3857;
-  }
-  return projection;
-}
-
-/**
  * Return the geometry of context.
  * @param contextObservation
- * @param featureProjection projection of the returned geometry, normally the one used in the map
  * @returns {<module:ol/geom/Geometry> || Array with 2 coordinates}
  */
-export async function getContextGeometry(contextObservation, featureProjection = MAP_CONSTANTS.PROJ_EPSG_3857) {
+export async function getContextGeometry(contextObservation) {
   const { spatialProjection } = contextObservation;
   const dataProjection = await findProjection(spatialProjection); // .then((dataProjection) => {
   let { encodedShape } = contextObservation;
@@ -298,7 +258,7 @@ export async function getContextGeometry(contextObservation, featureProjection =
   if (encodedShape.indexOf('POINT') !== -1) {
     const feature = WKTInstance.readFeature(encodedShape, {
       dataProjection,
-      featureProjection,
+      featureProjection: MAP_CONSTANTS.PROJ_EPSG_3857,
     });
     if (feature !== null && feature.getGeometry() !== null) {
       geometry = feature.getGeometry().getFirstCoordinate();
@@ -306,7 +266,7 @@ export async function getContextGeometry(contextObservation, featureProjection =
   } else {
     geometry = WKTInstance.readGeometry(encodedShape, {
       dataProjection,
-      featureProjection,
+      featureProjection: MAP_CONSTANTS.PROJ_EPSG_3857,
     });
   }
   if (contextObservation.id === contextObservation.rootContextId) {
@@ -466,7 +426,6 @@ export async function getLayerObject(observation, { viewport = null, timestamp =
   }
 
   const dataProjection = await findProjection(spatialProjection);
-  const displayProjection = await getDisplayProjection(store.getters['data/context']);
 
   let { encodedShape } = observation;
   // normalize encodedShape
@@ -475,7 +434,7 @@ export async function getLayerObject(observation, { viewport = null, timestamp =
   }
   const geometry = new WKT().readGeometry(encodedShape, {
     dataProjection,
-    featureProjection: isRaster ? dataProjection : displayProjection,
+    featureProjection: isRaster ? dataProjection : MAP_CONSTANTS.PROJ_EPSG_3857,
   });
 
   const id = `${observation.id}T${timestamp}`;
