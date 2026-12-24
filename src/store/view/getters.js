@@ -45,6 +45,7 @@ export default {
    * Context layer
    */
   contextGeometry: state => state.contextGeometry,
+  displayProjection: state => state.displayProjection,
 
   /**
    * Created dataViewers

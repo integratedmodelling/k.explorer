@@ -38,10 +38,11 @@ export default {
     }
   },
 
-  SET_CONTEXT_LAYER: (state, contextGeometry) => {
+  SET_CONTEXT_LAYER: (state, { contextGeometry, displayProjection = 'EPSG:3857' }) => {
     // when a new context exists, we must reset everything
     state.dataViewers.splice(0, state.dataViewers.length);
     state.lastViewerId = 0;
+    state.displayProjection = displayProjection;
     state.contextGeometry = contextGeometry;
     state.treeExpanded = [];
     state.treeTicked = [];
